@@ -1,0 +1,35 @@
+import { useEffect, useState } from 'react'
+import { Activity, ArrowUpRight, CheckCircle2, CircleGauge, Clock3, Copy, Cpu, HardDrive, MemoryStick, Play, RotateCcw, Send, Server, Terminal, X } from 'lucide-react'
+
+const API = 'http://localhost:8000/api'
+type Metric = { hostname: string; username: string; os: string; cpu_percent: number; memory_percent: number; disk_percent: number; processes: number; uptime_seconds: number }
+type Command = { command: string; risk: string; reason: string }
+type Plan = { intent: string; explanation: string; commands: Command[]; requires_confirmation: boolean }
+type Result = { command: string; risk: string; status: string; output: string; error?: string; duration_ms: number }
+
+function formatUptime(seconds: number) { const days = Math.floor(seconds / 86400); const hours = Math.floor(seconds % 86400 / 3600); return `${days}d ${hours}h` }
+
+export default function App() {
+  const [metric, setMetric] = useState<Metric | null>(null)
+  const [query, setQuery] = useState('')
+  const [plan, setPlan] = useState<Plan | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [history, setHistory] = useState<string[]>([])
+
+  const refresh = () => fetch(`${API}/system`).then(r => r.json()).then(setMetric).catch(() => setMetric(null))
+  useEffect(() => { refresh(); const timer = setInterval(refresh, 10000); return () => clearInterval(timer) }, [])
+  const ask = async () => { if (!query.trim()) return; setBusy(true); setResult(null); const response = await fetch(`${API}/chat`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({request: query}) }); setPlan(await response.json()); setHistory(h => [query, ...h].slice(0, 6)); setBusy(false) }
+  const run = async (command: string, confirmed = false) => { setBusy(true); const response = await fetch(`${API}/execute`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({command, confirmed}) }); setResult(await response.json()); setBusy(false); refresh() }
+  const copyOutput = () => result && navigator.clipboard.writeText(result.output || result.error || '')
+
+  return <main className="app-shell">
+    <header className="topbar"><div className="brand"><div className="brand-mark"><Terminal size={19}/></div><div><strong>LINUX OPS</strong><span>OPERATIONS ASSISTANT</span></div></div><div className="connection"><span className="pulse"/> <span>REMOTE HOST</span><b>{metric?.hostname || 'CONNECTING'}</b></div><div className="identity"><span>{metric?.username || '—'}</span><div className="avatar">{metric?.username?.[0]?.toUpperCase() || '?'}</div></div></header>
+    <section className="intro"><div><p className="eyebrow">ORACLE LINUX / COMMAND CENTER</p><h1>What do you need<br/><em>to investigate?</em></h1></div><div className="intro-note"><Activity size={17}/><span>Safe commands execute instantly.<br/>Changes always wait for your approval.</span></div></section>
+    <section className="metrics"> <MetricCard icon={<Cpu/>} label="CPU LOAD" value={`${metric?.cpu_percent ?? '—'}%`} tone="teal"/><MetricCard icon={<MemoryStick/>} label="MEMORY" value={`${metric?.memory_percent ?? '—'}%`} tone="gold"/><MetricCard icon={<HardDrive/>} label="ROOT DISK" value={`${metric?.disk_percent ?? '—'}%`} tone="coral"/><MetricCard icon={<Server/>} label="PROCESSES" value={metric?.processes?.toString() || '—'} tone="blue"/><MetricCard icon={<Clock3/>} label="UPTIME" value={metric ? formatUptime(metric.uptime_seconds) : '—'} tone="violet"/></section>
+    <section className="workspace"><div className="chat-panel"><div className="panel-heading"><div><span className="section-label">01 / NATURAL LANGUAGE</span><h2>Ask your system</h2></div><CircleGauge size={23}/></div><div className="query-box"><textarea value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => {if(e.key === 'Enter' && !e.shiftKey){e.preventDefault(); ask()}}} placeholder="e.g. Why is my system running slowly?"/><button onClick={ask} disabled={busy || !query.trim()} aria-label="Send query"><Send size={18}/></button></div><div className="suggestions"><button onClick={() => setQuery('Why is my system running slowly?')}>Diagnose slow system <ArrowUpRight size={14}/></button><button onClick={() => setQuery('Is SSH running?')}>Check SSH <ArrowUpRight size={14}/></button><button onClick={() => setQuery('Find Python files')}>Find Python files <ArrowUpRight size={14}/></button></div>{plan && <div className="plan"><div className="plan-title"><CheckCircle2 size={17}/><span>{plan.explanation}</span></div>{plan.commands.map((command, i) => <div className="command-row" key={i}><code>$ {command.command}</code><div><span className={`risk ${command.risk}`}>{command.risk}</span><button className="icon-btn" onClick={() => run(command.command, command.risk === 'safe')} disabled={busy}><Play size={14}/></button></div></div>)}</div>}</div><div className="terminal-panel"><div className="panel-heading"><div><span className="section-label">02 / LIVE OUTPUT</span><h2>Terminal</h2></div><div className="terminal-actions"><button className="icon-btn" onClick={copyOutput} title="Copy output"><Copy size={15}/></button><button className="icon-btn" onClick={() => setResult(null)} title="Clear output"><X size={15}/></button></div></div><div className="terminal"><div className="terminal-top"><span className="dot red"/><span className="dot yellow"/><span className="dot green"/><span className="terminal-title">session / {metric?.hostname || 'host'}</span></div>{result ? <><div className="executed">$ {result.command}<span>{result.duration_ms}ms</span></div><pre>{result.output || result.error || 'No output returned.'}</pre><div className={`status ${result.status}`}>{result.status === 'success' ? 'COMMAND COMPLETED' : result.status.toUpperCase()}</div></> : <div className="empty-terminal"><Terminal size={27}/><span>Run a command to see output</span><small>Output is captured here for review</small></div>}</div><div className="history"><span className="section-label">RECENT REQUESTS</span>{history.length ? history.map((item, i) => <button key={i} onClick={() => setQuery(item)}><RotateCcw size={12}/>{item}</button>) : <p>No requests in this session.</p>}</div></div></section>
+    {plan?.requires_confirmation && <div className="approval"><span><strong>Approval required</strong> One or more commands change system state.</span><button onClick={() => run(plan.commands[0].command, true)}><Play size={15}/> Confirm & execute</button><button onClick={() => setPlan(null)} className="dismiss"><X size={15}/></button></div>}
+  </main>
+}
+
+function MetricCard({icon, label, value, tone}: {icon: React.ReactNode; label: string; value: string; tone: string}) { return <div className="metric-card"><div className={`metric-icon ${tone}`}>{icon}</div><div><span>{label}</span><strong>{value}</strong></div></div> }
